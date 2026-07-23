@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>インターバル HIIT タイマー</title>
+<script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="min-h-screen flex flex-col items-center justify-center p-4" style="background:#0a0a0f">
+<div class="max-w-sm w-full text-white text-center">
+  <h1 class="text-2xl font-bold mb-1">インターバル HIIT タイマー</h1>
+  <p class="text-gray-500 text-sm mb-5">作業・休憩を交互に繰り返すインターバルトレーニング</p>
+
+  <!-- Timer display -->
+  <div id="timerCircle" class="relative flex items-center justify-center mb-5" style="width:220px;height:220px;margin:0 auto">
+    <svg class="absolute" width="220" height="220" viewBox="0 0 220 220">
+      <circle cx="110" cy="110" r="100" fill="none" stroke="#1f2937" stroke-width="12"/>
+      <circle id="timerArc" cx="110" cy="110" r="100" fill="none" stroke="#ef4444" stroke-width="12"
+              stroke-dasharray="628" stroke-dashoffset="0" stroke-linecap="round"
+              transform="rotate(-90 110 110)" style="transition:stroke-dashoffset 0.1s linear"/>
+    </svg>
+    <div class="z-10">
+      <div id="phaseLabel" class="text-sm font-bold tracking-widest mb-1 text-red-400">準備</div>
+      <div id="timeDisplay" class="text-6xl font-bold tabular-nums">0:00</div>
+      <div id="roundInfo" class="text-sm text-gray-400 mt-1">ラウンド <span id="rndNum">0</span>/<span id="rndTotal">0</span></div>
+    </div>
+  </div>
+
+  <!-- Settings -->
+  <div class="bg-gray-900 rounded-2xl p-4 mb-4 text-sm">
+    <div class="grid grid-cols-2 gap-3">
+      <div>
+        <label class="text-xs text-gray-400">作業時間 (秒)</label>
+        <input type="number" id="workTime" value="40" min="5" max="300" class="w-full bg-gray-800 rounded-lg px-3 py-2 mt-1 text-center font-bold" aria-label="作業時間">
+      </div>
+      <div>
+        <label class="text-xs text-gray-400">休憩時間 (秒)</label>
+        <input type="number" id="restTime" value="20" min="5" max="300" class="w-full bg-gray-800 rounded-lg px-3 py-2 mt-1 text-center font-bold" aria-label="休憩時間">
+      </div>
+      <div>
+        <label class="text-xs text-gray-400">ラウンド数</label>
+        <input type="number" id="rounds" value="8" min="1" max="50" class="w-full bg-gray-800 rounded-lg px-3 py-2 mt-1 text-center font-bold" aria-label="ラウンド数">
+      </div>
+      <div>
+        <label class="text-xs text-gray-400">準備時間 (秒)</label>
+        <input type="number" id="prepTime" value="10" min="0" max="60" class="w-full bg-gray-800 rounded-lg px-3 py-2 mt-1 text-center font-bold" aria-label="準備時間">
+      </div>
+    </div>
+    <div class="mt-3 text-xs text-gray-500 text-center">
+      総時間: <span id="totalTime" class="text-white">-</span>
+    </div>
+  </div>
+
+  <!-- Presets -->
+  <div class="flex flex-wrap gap-2 justify-center mb-4">
+    <button class="preset-btn bg-gray-800 hover:bg-gray-700 px-3 py-1 rounded-full text-xs" data-w="20" data-r="10" data-rds="8" aria-label="タバタプロトコル">タバタ (20/10×8)</button>
+    <button class="preset-btn bg-gray-800 hover:bg-gray-700 px-3 py-1 rounded-full text-xs" data-w="45" data-r="15" data-rds="6" aria-label="HIITベーシック">HIIT基本 (45/15×6)</button>
+    <button class="preset-btn bg-gray-800 hover:bg-gray-700 px-3 py-1 rounded-full text-xs" data-w="60" data-r="30" data-rds="10" aria-label="持久力">持久力 (60/30×10)</button>
+    <button class="preset-btn bg-gray-800 hover:bg-gray-700 px-3 py-1 rounded-full text-xs" data-w="25" data-r="5" data-rds="4" aria-label="ポモドーロ">ポモドーロ風</button>
+  </div>
+
+  <div class="flex gap-3 justify-center mb-4">
+    <button id="startBtn" class="bg-red-600 hover:bg-red-500 font-bold px-8 py-3 rounded-2xl text-lg" aria-label="開始">▶ 開始</button>
+    <button id="resetBtn" class="bg-gray-800 hover:bg-gray-700 border border-gray-700 px-5 py-3 rounded-2xl" aria-label="リセット">リセット</button>
+  </div>
+
+  <div id="completedMsg" class="hidden text-green-400 font-bold text-xl py-4">
+    🎉 トレーニング完了！
+  </div>
+</div>
+
+<script>
+let intervalId = null, running = false;
+let phase = 'idle', remaining = 0, currentRound = 0, totalRounds = 0, phaseTotal = 0;
+
+function getTotalTime() {
+  const w = parseInt(document.getElementById('workTime').value) || 0;
+  const r = parseInt(document.getElementById('restTime').value) || 0;
+  const rds = parseInt(document.getElementById('rounds').value) || 0;
+  const prep = parseInt(document.getElementById('prepTime').value) || 0;
+  return prep + (w + r) * rds - r; // last round no rest
+}
+
+function updateTotalDisplay() {
+  const t = getTotalTime();
+  document.getElementById('totalTime').textContent = Math.floor(t/60)+'分'+t%60+'秒';
+}
+
+['workTime','restTime','rounds','prepTime'].forEach(id => {
+  document.getElementById(id).addEventListener('input', updateTotalDisplay);
+});
+
+function fmt(s) { return Math.floor(s/60)+':'+String(s%60).padStart(2,'0'); }
+
+function setDisplay() {
+  const colors = { prep:'#60a5fa', work:'#ef4444', rest:'#22c55e', done:'#6b7280' };
+  const labels = { prep:'準備', work:'作業！', rest:'休憩', done:'完了' };
+  document.getElementById('timeDisplay').textContent = fmt(remaining);
+  document.getElementById('phaseLabel').textContent = labels[phase] || '';
+  document.getElementById('phaseLabel').style.color = colors[phase] || '#9ca3af';
+  document.getElementById('timerArc').style.stroke = colors[phase] || '#6b7280';
+  const offset = 628 * (1 - remaining / Math.max(phaseTotal,1));
+  document.getElementById('timerArc').style.strokeDashoffset = offset;
+  document.getElementById('rndNum').textContent = currentRound;
+  document.getElementById('rndTotal').textContent = totalRounds;
+}
+
+function startTimer() {
+  if (running) { pauseTimer(); return; }
+  const w = parseInt(document.getElementById('workTime').value) || 20;
+  const r = parseInt(document.getElementById('restTime').value) || 10;
+  const rds = parseInt(document.getElementById('rounds').value) || 8;
+  const prep = parseInt(document.getElementById('prepTime').value) || 10;
+  totalRounds = rds;
+  document.getElementById('completedMsg').classList.add('hidden');
+
+  if (phase === 'idle' || phase === 'done') {
+    phase = 'prep'; remaining = prep; phaseTotal = prep; currentRound = 0;
+    if (prep === 0) { phase = 'work'; remaining = w; phaseTotal = w; currentRound = 1; }
+  }
+
+  running = true;
+  document.getElementById('startBtn').textContent = '⏸ 一時停止';
+  setDisplay();
+
+  intervalId = setInterval(() => {
+    remaining--;
+    if (remaining < 0) {
+      // Next phase
+      if (phase === 'prep') {
+        phase = 'work'; remaining = w; phaseTotal = w; currentRound = 1;
+      } else if (phase === 'work') {
+        if (currentRound >= totalRounds) {
+          clearInterval(intervalId); running = false; phase = 'done';
+          remaining = 0; setDisplay();
+          document.getElementById('completedMsg').classList.remove('hidden');
+          document.getElementById('startBtn').textContent = '▶ 開始';
+          return;
+        }
+        phase = 'rest'; remaining = r; phaseTotal = r;
+      } else if (phase === 'rest') {
+        currentRound++;
+        phase = 'work'; remaining = w; phaseTotal = w;
+      }
+    }
+    setDisplay();
+  }, 1000);
+}
+
+function pauseTimer() {
+  running = false;
+  clearInterval(intervalId);
+  document.getElementById('startBtn').textContent = '▶ 再開';
+}
+
+function resetTimer() {
+  clearInterval(intervalId); running = false; phase = 'idle';
+  remaining = 0; currentRound = 0; phaseTotal = 0;
+  document.getElementById('startBtn').textContent = '▶ 開始';
+  document.getElementById('timeDisplay').textContent = '0:00';
+  document.getElementById('phaseLabel').textContent = '準備';
+  document.getElementById('rndNum').textContent = 0;
+  document.getElementById('rndTotal').textContent = 0;
+  document.getElementById('timerArc').style.strokeDashoffset = 0;
+  document.getElementById('timerArc').style.stroke = '#ef4444';
+  document.getElementById('completedMsg').classList.add('hidden');
+}
+
+document.getElementById('startBtn').addEventListener('click', startTimer);
+document.getElementById('resetBtn').addEventListener('click', resetTimer);
+
+document.querySelectorAll('.preset-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.getElementById('workTime').value = btn.dataset.w;
+    document.getElementById('restTime').value = btn.dataset.r;
+    document.getElementById('rounds').value = btn.dataset.rds;
+    document.getElementById('prepTime').value = 10;
+    updateTotalDisplay();
+    resetTimer();
+  });
+});
+
+updateTotalDisplay();
+</script>
+</body>
+</html>
